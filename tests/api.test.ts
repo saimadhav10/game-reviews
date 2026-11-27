@@ -165,6 +165,9 @@ beforeAll(async () => {
     .map((x) => x.trim())
     .filter(Boolean))
     await DB.prepare(statement).run();
+  await DB.prepare(
+    await readFile("db/migrations/0003_catalog_steam_identity.sql", "utf8"),
+  ).run();
 });
 beforeEach(async () => {
   vi.restoreAllMocks();
@@ -431,6 +434,21 @@ describe("large catalog import", () => {
       1,
     );
     expect((await request("/games?q=Alpha")).body.total).toBe(2);
+  });
+  it("recognizes a starter game by Steam identity even when the provider spells its title differently", async () => {
+    await env.DB.prepare(
+      "UPDATE games SET title='Alpha 3',steam_app_id=1086940 WHERE id='alpha'",
+    ).run();
+    const saved = await saveCatalogGames(env, [
+      {
+        ...mainGame(133, "Alpha III"),
+        websites: [{ url: "https://store.steampowered.com/app/1086940/" }],
+      },
+    ]);
+    expect(saved.linked).toBe(1);
+    expect(saved.added).toBe(0);
+    expect((await request("/games")).body.total).toBe(3);
+    expect((await request("/games/alpha")).body.game.igdb_id).toBe(133);
   });
   it("rejects an out-of-scope DLC response without advancing the import cursor", async () => {
     mockCatalogProvider([{ ...mainGame(127), game_type: 1 }]);

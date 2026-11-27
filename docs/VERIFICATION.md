@@ -7,7 +7,7 @@ Initial checks: 2026-10-30. Subsequent live checks are dated below.
 - TypeScript type checking passes.
 - Production Vite build passes.
 - Worker deployment dry run passes against the production configuration.
-- **33 automated tests pass** using a real local Firebase Auth emulator and isolated D1 storage, including bulk catalog permissions, idempotency, DLC rejection, write-budget rollover, runner leases, indexed search/facet maintenance, and platform/genre label compatibility.
+- **34 automated tests pass** using a real local Firebase Auth emulator and isolated D1 storage, including bulk catalog permissions, idempotency, DLC rejection, write-budget rollover, runner leases, indexed search/facet maintenance, platform/genre label compatibility, and matching differently spelled titles by Steam product identity.
 - Local HTTP checks return 200 for the homepage, configuration, home data, and mobile-platform catalog filtering.
 - Initial hosted HTTP checks on 2026-10-30 returned 200 for the homepage, home data, catalog filtering, Top 50, configuration, and artwork at the original deployment address.
 - [GitHub CI](https://github.com/saimadhav10/game-reviews/actions/runs/41018377325) passes the test, type-check, build, and Worker bundle checks.
@@ -56,3 +56,7 @@ The privacy and terms pages are clearly identified drafts requiring owner-specif
 - The baseline production data contained one real rating, zero reviews and zero comments. A checkpoint after 802 catalog games still had that rating, no orphaned ratings, and an accurate maintained catalog count.
 - The desktop admin progress panel was visually inspected. The job retains its cursor, daily write allowance and lease in D1; admin controls support pause/resume and status polling. The full import remains in progress and is not represented as complete.
 - Provider labels such as `Role-playing (RPG)` and `PlayStation 3` are normalized to the existing `RPG` and `PS3` filters. Both legacy and provider labels remain valid in filter URLs without rewriting existing game records.
+- The 5,000-entry priority phase completed and the broader catalog pass began. A later public browser checkpoint showed **6,622 games**, with the existing real rating preserved, zero orphaned ratings, and the maintained catalog count matching the actual count. This is an in-progress checkpoint, not the final catalog size.
+- Successful once-per-minute scheduled executions were observed in the live Worker tail. The import does not require keeping the admin page open.
+- Migration `0003_catalog_steam_identity.sql` was applied locally and in production. Worker version `c21c973b-df5e-4316-87e0-e004170d5164` recognizes the same Steam product across title spelling differences. The guarded metadata correction `20261127_catalog_identity.sql` consolidated the unreviewed Baldur's Gate III duplicate into the original `baldurs-gate-3` URL; live queries confirmed a single canonical record with IGDB ID `119171`.
+- The final production build and 34-test suite passed. Live HTTP checks covered catalog search, Android filtering, compatible PC/RPG filters, imported game details, authenticated configuration and community-only Top 50 eligibility.

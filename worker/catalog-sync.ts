@@ -237,6 +237,29 @@ export async function saveCatalogGames(env: Env, games: any[]) {
         steam_app_id: number | null;
       }>()
   ).results;
+  const steamIds = [
+    ...new Set(
+      games.flatMap((game) => {
+        const url = (game.websites ?? [])
+          .map((site: any) => String(site.url))
+          .find((value: string) =>
+            /^https?:\/\/store\.steampowered\.com\/app\/\d+/.test(value),
+          );
+        return url ? [Number(url.match(/\/app\/(\d+)/)[1])] : [];
+      }),
+    ),
+  ];
+  if (steamIds.length) {
+    const steamMatches = (
+      await env.DB.prepare(
+        `SELECT id,igdb_id,title,release_date,steam_app_id FROM games WHERE steam_app_id IN (${steamIds.map(() => "?").join(",")})`,
+      )
+        .bind(...steamIds)
+        .all<(typeof existing)[number]>()
+    ).results;
+    for (const row of steamMatches)
+      if (!existing.some((entry) => entry.id === row.id)) existing.push(row);
+  }
   const statements: D1PreparedStatement[] = [];
   const changes: { kind: "added" | "linked"; game: any }[] = [];
   for (const game of games) {
@@ -250,13 +273,20 @@ export async function saveCatalogGames(env: Env, games: any[]) {
         /^https?:\/\/store\.steampowered\.com\/app\/\d+/.test(url),
       );
     const steamId = steamUrl ? Number(steamUrl.match(/\/app\/(\d+)/)[1]) : null;
-    const match = existing.find(
-      (row) =>
-        row.igdb_id === null &&
-        row.title.toLowerCase() === game.name.toLowerCase() &&
-        ((steamId && row.steam_app_id === steamId) ||
-          (date && row.release_date.slice(0, 4) === date.slice(0, 4))),
-    );
+    const steamMatch = steamId
+      ? existing.find((row) => row.steam_app_id === steamId)
+      : undefined;
+    if (steamMatch?.igdb_id !== null && steamMatch?.igdb_id !== undefined)
+      continue;
+    const match =
+      steamMatch ??
+      existing.find(
+        (row) =>
+          row.igdb_id === null &&
+          row.title.toLowerCase() === game.name.toLowerCase() &&
+          date &&
+          row.release_date.slice(0, 4) === date.slice(0, 4),
+      );
     if (match) {
       statements.push(
         env.DB.prepare(
@@ -304,6 +334,13 @@ export async function saveCatalogGames(env: Env, games: any[]) {
       ),
     );
     changes.push({ kind: "added", game });
+    existing.push({
+      id: `${slugify(game.name)}-${game.id}`,
+      igdb_id: game.id,
+      title: game.name,
+      release_date: date,
+      steam_app_id: steamId,
+    });
   }
   const results = statements.length ? await env.DB.batch(statements) : [];
   return {

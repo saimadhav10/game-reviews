@@ -101,6 +101,8 @@ The page can run batches while open. A once-per-minute Cron Trigger continues wo
 
 Migration `0002_catalog_sync.sql` adds a trigram title-search index, indexed catalog ordering, a maintained game count, and invalidation for cached filter lists. Top 50 eligibility is computed from rated games rather than scanning the entire imported catalog. Keep the migration and Worker deployment together.
 
+Migration `0003_catalog_steam_identity.sql` adds an index for matching an existing Steam product when the provider uses a different title spelling. The import keeps the existing game URL and contributions when linking that identity. `db/updates/20261127_catalog_identity.sql` is an idempotent correction for the original Baldur's Gate 3 starter record; its guards prevent deleting a duplicate with ratings, reviews or suggestion references.
+
 ## Steam
 
 Steam account linking uses [Steam OpenID](https://partner.steamgames.com/doc/features/auth#website). It does not require a Steam Web API key, playtime access, or asking for Steam passwords. Users must be signed in with a verified account before initiating the flow. Public profile endpoints do not disclose linked Steam IDs. PlayStation linking is not implemented.
