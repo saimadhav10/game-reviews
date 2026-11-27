@@ -1,8 +1,22 @@
-import { beforeAll, beforeEach, afterAll, describe, expect, it } from "vitest";
+import {
+  beforeAll,
+  beforeEach,
+  afterAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { readFile } from "node:fs/promises";
 import { app } from "../worker/index";
 import type { Env } from "../worker/types";
+import {
+  runCatalogSync,
+  saveCatalogGames,
+  startCatalogSync,
+  pauseCatalogSync,
+} from "../worker/catalog-sync";
 
 const project = "demo-gamereviews-tests";
 const authBase = "http://127.0.0.1:9199";
@@ -141,8 +155,24 @@ beforeAll(async () => {
     .map((x) => x.trim())
     .filter(Boolean))
     await DB.prepare(statement).run();
+  const catalogSchema = await readFile(
+    "db/migrations/0002_catalog_sync.sql",
+    "utf8",
+  );
+  // Keep trigger bodies together; D1.exec splits SQL by lines.
+  for (const statement of catalogSchema
+    .split(/;\r?\n(?=CREATE |INSERT |$)/)
+    .map((x) => x.trim())
+    .filter(Boolean))
+    await DB.prepare(statement).run();
 });
 beforeEach(async () => {
+  vi.restoreAllMocks();
+  delete env.IGDB_CLIENT_ID;
+  delete env.IGDB_CLIENT_SECRET;
+  await env.DB.prepare(
+    "DELETE FROM settings WHERE key IN ('catalog_sync','catalog_sync_enabled')",
+  ).run();
   for (const table of [
     "moderation_log",
     "votes",
@@ -276,6 +306,185 @@ describe("account boundaries and catalog", () => {
         })
       ).status,
     ).toBe(413);
+  });
+});
+
+function mockCatalogProvider(games: Record<string, any>[]) {
+  env.IGDB_CLIENT_ID = `test-${crypto.randomUUID()}`;
+  env.IGDB_CLIENT_SECRET = "test-only-secret";
+  const original = globalThis.fetch;
+  const queries: string[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (url.startsWith("https://id.twitch.tv/"))
+      return Response.json({
+        access_token: "test-only-token",
+        expires_in: 3600,
+      });
+    if (url.startsWith("https://api.igdb.com/")) {
+      const query = String(init?.body ?? "");
+      queries.push(query);
+      if (url.endsWith("/count")) return Response.json({ count: games.length });
+      if (query.startsWith("fields id;"))
+        return Response.json([{ id: Math.max(0, ...games.map((g) => g.id)) }]);
+      const cursor = Number(query.match(/id>(\d+)/)?.[1] ?? 0);
+      return Response.json(games.filter((game) => game.id > cursor));
+    }
+    return original(input, init);
+  });
+  return queries;
+}
+describe("large catalog import", () => {
+  const mainGame = (id: number, name = `Provider Game ${id}`) => ({
+    id,
+    name,
+    game_type: 0,
+    summary: "Real provider metadata for a complete standalone game.",
+    first_release_date: 1577836800,
+    platforms: [{ name: "PC (Microsoft Windows)" }, { name: "Android" }],
+    genres: [{ name: "Adventure" }],
+    cover: { image_id: "test_cover" },
+  });
+  it("restricts catalog sync controls to administrators", async () => {
+    for (const path of [
+      "/admin/catalog/sync",
+      "/admin/catalog/sync/start",
+      "/admin/catalog/sync/run",
+      "/admin/catalog/sync/pause",
+    ]) {
+      const method = path.endsWith("/sync") ? "GET" : "POST";
+      expect((await request(path, undefined, method)).status).toBe(401);
+      expect((await request(path, alice, method)).status).toBe(403);
+    }
+  });
+  it("excludes DLC from manual provider searches and rejects direct DLC imports", async () => {
+    mockCatalogProvider([{ ...mainGame(131), game_type: 1 }]);
+    expect(
+      (await request("/admin/catalog/search?q=Provider", moderator)).body.games,
+    ).toEqual([]);
+    expect(
+      (
+        await request("/admin/catalog/import", moderator, "POST", {
+          igdb_id: 131,
+        })
+      ).status,
+    ).toBe(404);
+    expect((await request("/games")).body.total).toBe(3);
+  });
+  it("imports the scoped catalog idempotently without copying external scores", async () => {
+    const queries = mockCatalogProvider([
+      { ...mainGame(123), rating: 99, total_rating: 100 },
+      mainGame(124),
+    ]);
+    await startCatalogSync(env);
+    const first = await runCatalogSync(env);
+    expect(first.added).toBe(2);
+    expect(first.phase).toBe("catalog");
+    const result = await runCatalogSync(env);
+    expect(result.status).toBe("complete");
+    expect(result.catalogTotal).toBe(5);
+    expect(result.added).toBe(2);
+    const found = await request("/games?q=Provider");
+    expect(found.body.games).toHaveLength(2);
+    expect(
+      found.body.games.every(
+        (g: any) => g.rating === null && g.rating_count === 0,
+      ),
+    ).toBe(true);
+    expect(found.body.platforms).toContain("Android");
+    expect(
+      queries.every(
+        (q) => q.includes("game_type=0") && q.includes("version_parent=null"),
+      ),
+    ).toBe(true);
+  });
+  it("links matching starter games without changing IDs, reviews, scores or edited metadata", async () => {
+    await env.DB.prepare(
+      "UPDATE games SET release_date='2020-01-01' WHERE id='alpha'",
+    ).run();
+    await request("/games/alpha/rating", alice, "PUT", { score: 8.7 });
+    const reviewId = await review(alice, "alpha");
+    const saved = await saveCatalogGames(env, [mainGame(125, "Alpha")]);
+    expect(saved.linked).toBe(1);
+    expect(saved.added).toBe(0);
+    expect((await request("/games/alpha")).body.game.rating).toBe(8.7);
+    expect(
+      (
+        await env.DB.prepare("SELECT game_id FROM reviews WHERE id=?")
+          .bind(reviewId)
+          .first<any>()
+      ).game_id,
+    ).toBe("alpha");
+    expect((await request("/games/alpha")).body.game.description).toContain(
+      "isolated test game",
+    );
+    expect((await saveCatalogGames(env, [mainGame(125, "Alpha")])).added).toBe(
+      0,
+    );
+    expect((await request("/games")).body.total).toBe(3);
+  });
+  it("preserves distinct main games with the same name but different release years", async () => {
+    await env.DB.prepare(
+      "UPDATE games SET release_date='1993-01-01' WHERE id='alpha'",
+    ).run();
+    expect((await saveCatalogGames(env, [mainGame(126, "Alpha")])).added).toBe(
+      1,
+    );
+    expect((await request("/games?q=Alpha")).body.total).toBe(2);
+  });
+  it("rejects an out-of-scope DLC response without advancing the import cursor", async () => {
+    mockCatalogProvider([{ ...mainGame(127), game_type: 1 }]);
+    await startCatalogSync(env);
+    const result = await runCatalogSync(env);
+    expect(result.status).toBe("retrying");
+    expect(result.added).toBe(0);
+    expect(result.majorOffset).toBe(0);
+    expect(result.catalogTotal).toBe(3);
+  });
+  it("pauses at its daily write reserve, resumes the next UTC day, and honors manual pause", async () => {
+    mockCatalogProvider([mainGame(128)]);
+    await startCatalogSync(env);
+    const raw = await env.DB.prepare(
+      "SELECT value FROM settings WHERE key='catalog_sync'",
+    ).first<{ value: string }>();
+    const state = JSON.parse(raw!.value);
+    state.writesToday = 59000;
+    await env.DB.prepare("UPDATE settings SET value=? WHERE key='catalog_sync'")
+      .bind(JSON.stringify(state))
+      .run();
+    expect((await runCatalogSync(env)).status).toBe(
+      "waiting-for-daily-allowance",
+    );
+    const nextDay = Date.now() + 86400000;
+    vi.spyOn(Date, "now").mockReturnValue(nextDay);
+    expect((await runCatalogSync(env)).added).toBe(1);
+    await pauseCatalogSync(env);
+    expect((await runCatalogSync(env)).status).toBe("paused");
+  });
+  it("uses a lease so concurrent runners do not advance the same batch twice", async () => {
+    mockCatalogProvider([mainGame(129)]);
+    await startCatalogSync(env);
+    await Promise.all([runCatalogSync(env), runCatalogSync(env)]);
+    const raw = await env.DB.prepare(
+      "SELECT value FROM settings WHERE key='catalog_sync'",
+    ).first<{ value: string }>();
+    expect(JSON.parse(raw!.value).checked).toBe(1);
+    expect((await request("/games")).body.total).toBe(4);
+  });
+  it("keeps substring search and cached facets correct after catalog edits and deletes", async () => {
+    await saveCatalogGames(env, [mainGame(130, "The Outer Wilds")]);
+    expect((await request("/games?q=uter")).body.total).toBe(1);
+    const id = (await request("/games?q=Wilds")).body.games[0].id;
+    await env.DB.prepare(
+      "UPDATE games SET title='A different game',platforms='[\"iOS\"]' WHERE id=?",
+    )
+      .bind(id)
+      .run();
+    expect((await request("/games?q=Wilds")).body.total).toBe(0);
+    expect((await request("/games")).body.platforms).toContain("iOS");
+    await env.DB.prepare("DELETE FROM games WHERE id=?").bind(id).run();
+    expect((await request("/games")).body.total).toBe(3);
+    expect((await request("/games")).body.platforms).not.toContain("iOS");
   });
 });
 

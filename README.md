@@ -95,9 +95,9 @@ Production targets **Cloudflare Free and Firebase Spark**, using a free `workers
 <details>
 <summary><strong>Current catalog and integration status</strong></summary>
 
-- **Starter catalog:** 14 real games, with metadata and artwork from their Steam Store pages. No community accounts, reviews, votes, or ratings are seeded.
+- **Catalog:** the original seed contains 14 real games. Admins can expand it with a resumable IGDB main-game import covering PC/mobile and major titles on other platforms. Progress is shown in the admin catalog; no community reviews, votes, or ratings are seeded.
 - **Firebase:** the production project is connected, with Google and email/password providers configured. See the [verification notes](docs/VERIFICATION.md) for the remaining live account checks.
-- **IGDB:** connected with server-side Twitch credentials; live admin searches are verified. The admin catalog provides metadata import controls, while ratings remain native to GameReviews.
+- **IGDB:** connected with server-side Twitch credentials; live admin searches are verified. Single-game and bulk imports use game metadata, while ratings remain native to GameReviews. Bulk imports exclude DLC, mods, bundles, expansions and alternate editions and pause/resume within free-plan allowances.
 - **Steam:** optional account linking is implemented through OpenID. No Steam Web API key or playtime proof is required. A real login round trip remains to be verified.
 - **Moderation:** admin queues cover reviews, replies, revisions, and game suggestions. Admin access is configured through Firebase user IDs stored server-side.
 - **Policies:** the privacy and terms pages still need the website owner's final details.

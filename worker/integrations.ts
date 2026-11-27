@@ -3,80 +3,35 @@ import { HTTPException } from "hono/http-exception";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { admin, isLoopback, throttle, user } from "./auth";
 import { InputError, slugify, text } from "../shared/validation";
-import type { AppEnv, Env } from "./types";
+import type { AppEnv } from "./types";
+import { igdb, fields, normalizePlatform } from "./igdb";
+import {
+  startCatalogSync,
+  runCatalogSync,
+  catalogSyncStatus,
+  pauseCatalogSync,
+} from "./catalog-sync";
 
 export const integrations = new Hono<AppEnv>();
-let twitchToken: { client: string; token: string; expires: number } | null =
-  null;
 
-async function igdb(env: Env, query: string): Promise<Record<string, any>[]> {
-  if (!env.IGDB_CLIENT_ID || !env.IGDB_CLIENT_SECRET)
-    throw new HTTPException(503, {
-      message:
-        "IGDB catalog import needs your free Twitch application credentials.",
-    });
-  if (
-    !twitchToken ||
-    twitchToken.client !== env.IGDB_CLIENT_ID ||
-    twitchToken.expires < Date.now()
-  ) {
-    const response = await fetch("https://id.twitch.tv/oauth2/token", {
-      method: "POST",
-      body: new URLSearchParams({
-        client_id: env.IGDB_CLIENT_ID,
-        client_secret: env.IGDB_CLIENT_SECRET,
-        grant_type: "client_credentials",
-      }),
-      signal: AbortSignal.timeout(10000),
-    });
-    if (!response.ok)
-      throw new HTTPException(502, {
-        message:
-          "The game catalog provider could not authenticate. Check your IGDB configuration.",
-      });
-    const token = (await response.json()) as {
-      access_token: string;
-      expires_in: number;
-    };
-    twitchToken = {
-      client: env.IGDB_CLIENT_ID,
-      token: token.access_token,
-      expires: Date.now() + (token.expires_in - 60) * 1000,
-    };
-  }
-  const response = await fetch("https://api.igdb.com/v4/games", {
-    method: "POST",
-    headers: {
-      "Client-ID": env.IGDB_CLIENT_ID,
-      Authorization: `Bearer ${twitchToken.token}`,
-    },
-    body: query,
-    signal: AbortSignal.timeout(15000),
-  });
-  if (!response.ok)
-    throw new HTTPException(502, {
-      message: "The game catalog is unavailable. Please retry later.",
-    });
-  return response.json();
-}
-const fields =
-  "fields id,name,summary,first_release_date,cover.image_id,artworks.image_id,genres.name,platforms.name,involved_companies.company.name,involved_companies.developer,involved_companies.publisher,websites.url;";
-function normalizePlatform(value: string) {
-  const aliases: Record<string, string> = {
-    "PC (Microsoft Windows)": "PC",
-    "PlayStation 5": "PS5",
-    "PlayStation 4": "PS4",
-    "Xbox Series X|S": "Xbox Series",
-    "Xbox One": "Xbox One",
-    "Nintendo Switch": "Switch",
-    "Nintendo Switch 2": "Switch 2",
-    Mac: "Mac",
-    Linux: "Linux",
-    Android: "Android",
-    iOS: "iOS",
-  };
-  return aliases[value] ?? value;
-}
+integrations.get("/admin/catalog/sync", async (c) => {
+  await admin(c);
+  return c.json(await catalogSyncStatus(c.env));
+});
+integrations.post("/admin/catalog/sync/start", async (c) => {
+  const { account } = await admin(c);
+  await throttle(c, `catalog:${account.uid}`, 20);
+  return c.json(await startCatalogSync(c.env));
+});
+integrations.post("/admin/catalog/sync/run", async (c) => {
+  const { account } = await admin(c);
+  await throttle(c, `catalog:${account.uid}`, 20);
+  return c.json(await runCatalogSync(c.env));
+});
+integrations.post("/admin/catalog/sync/pause", async (c) => {
+  await admin(c);
+  return c.json(await pauseCatalogSync(c.env));
+});
 integrations.get("/admin/catalog/search", async (c) => {
   const { account } = await admin(c);
   await throttle(c, `catalog:${account.uid}`, 20);
@@ -84,21 +39,26 @@ integrations.get("/admin/catalog/search", async (c) => {
     /["\\;\r\n]/g,
     " ",
   );
-  const rows = await igdb(c.env, `${fields} search "${query}"; limit 10;`);
+  const rows = await igdb(
+    c.env,
+    `${fields} search "${query}"; where game_type=0 & version_parent=null; limit 10;`,
+  );
   return c.json({
-    games: rows.map((x) => ({
-      id: x.id,
-      title: x.name,
-      cover_url: x.cover
-        ? `https://images.igdb.com/igdb/image/upload/t_cover_big/${x.cover.image_id}.jpg`
-        : "",
-      platforms: (x.platforms ?? []).map((p: { name: string }) =>
-        normalizePlatform(p.name),
-      ),
-      release_year: x.first_release_date
-        ? new Date(x.first_release_date * 1000).getUTCFullYear()
-        : null,
-    })),
+    games: rows
+      .filter((x) => x.game_type === 0 && !x.version_parent)
+      .map((x) => ({
+        id: x.id,
+        title: x.name,
+        cover_url: x.cover
+          ? `https://images.igdb.com/igdb/image/upload/t_cover_big/${x.cover.image_id}.jpg`
+          : "",
+        platforms: (x.platforms ?? []).map((p: { name: string }) =>
+          normalizePlatform(p.name),
+        ),
+        release_year: x.first_release_date
+          ? new Date(x.first_release_date * 1000).getUTCFullYear()
+          : null,
+      })),
   });
 });
 integrations.post("/admin/catalog/import", async (c) => {
@@ -113,8 +73,11 @@ integrations.post("/admin/catalog/import", async (c) => {
     .bind(id)
     .first();
   if (existing) return c.json({ id: existing.id, existing: true });
-  const [game] = await igdb(c.env, `${fields} where id=${id}; limit 1;`);
-  if (!game)
+  const [game] = await igdb(
+    c.env,
+    `${fields} where id=${id} & game_type=0 & version_parent=null; limit 1;`,
+  );
+  if (!game || game.game_type !== 0 || game.version_parent)
     throw new HTTPException(404, {
       message: "The catalog entry no longer exists.",
     });

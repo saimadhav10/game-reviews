@@ -86,6 +86,21 @@ npx wrangler secret put IGDB_CLIENT_SECRET
 
 The admin catalog page then supports search and import. Credentials and application access tokens are used only server-side. Metadata imports never copy external ratings. IGDB attribution is included in the footer; monetized use requires following IGDB's commercial partnership process.
 
+### Bulk main-game catalog
+
+Apply database migrations before deploying the bulk importer:
+
+```sh
+npx wrangler d1 migrations apply gamereviews --remote
+npm run deploy
+```
+
+In **Admin → Game catalog**, start the main-game catalog import. The provider count covers Windows, Mac, Linux, Android and iOS main games, plus main games on other platforms with recorded provider community interest. The first phase prioritizes up to 5,000 widely rated titles; the second traverses all matching records by provider ID. The provider's interest count affects import order only and is never copied into GameReviews ratings.
+
+The page can run batches while open. A once-per-minute Cron Trigger continues work after it is closed. Import state, a runner lease, and progress are persisted in D1; repeated batches preserve existing game IDs, metadata, reviews and scores. The import stops short of its 60,000-row daily write budget and resumes after midnight UTC, leaving headroom under the account-wide free quota. Other applications share that quota. It also pauses at a 400 MB storage reserve rather than enabling billing.
+
+Migration `0002_catalog_sync.sql` adds a trigram title-search index, indexed catalog ordering, a maintained game count, and invalidation for cached filter lists. Top 50 eligibility is computed from rated games rather than scanning the entire imported catalog. Keep the migration and Worker deployment together.
+
 ## Steam
 
 Steam account linking uses [Steam OpenID](https://partner.steamgames.com/doc/features/auth#website). It does not require a Steam Web API key, playtime access, or asking for Steam passwords. Users must be signed in with a verified account before initiating the flow. Public profile endpoints do not disclose linked Steam IDs. PlayStation linking is not implemented.

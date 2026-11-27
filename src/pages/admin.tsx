@@ -35,6 +35,7 @@ import {
 import { api, errorMessage, json } from "../lib/api";
 import { useResource } from "../lib/useResource";
 import type { Catalog, Game, GameDetail } from "../types";
+import { CatalogSyncPanel } from "../catalog-sync";
 
 export function AdminShell({ children }: { children: React.ReactNode }) {
   return (
@@ -578,6 +579,9 @@ export function AdminCatalogPage() {
           Edit existing games or import verified game information from IGDB.
         </p>
       </PageTitle>
+      {profile?.admin && config?.catalog_import_enabled && (
+        <CatalogSyncPanel onBatch={catalog.reload} />
+      )}
       <div className="tabs">
         <button
           className={mode === "local" ? "active" : ""}

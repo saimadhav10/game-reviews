@@ -3046,6 +3046,28 @@ legend {
   margin: 0;
   font-size: 11px;
 }
+.catalog-sync {
+  margin-bottom: 28px;
+}
+.catalog-sync .panel-bar {
+  flex-wrap: wrap;
+}
+.catalog-sync .form-body > p {
+  font-size: 13px;
+}
+.catalog-sync-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 30px;
+  margin: 20px 0;
+  font-size: 12px;
+}
+.catalog-sync-stats strong {
+  display: block;
+  font-family: Anton, sans-serif;
+  font-weight: 400;
+  font-size: 32px;
+}
 .ranking-settings {
   max-width: 740px;
 }

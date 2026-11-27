@@ -14,6 +14,7 @@ The initial product serves PC, console, and mobile gamers. It is a persistent co
 - Top 50 uses only this site's average ratings. Ties use rating count descending, then title alphabetically. The initial eligibility threshold is one rating, adjustable by an admin.
 - Daily reviews/comments use a rolling 24-hour window. Approved contributions published within that window qualify when their active votes cast within that window have a positive net total. Ties use publication time.
 - Existing game catalog, free IGDB metadata imports, and admin-approved missing-game suggestions. External review scores are never imported.
+- Bulk catalog expansion imports IGDB main-game entries only, excluding DLC, expansions, mods, bundles and alternate editions. It covers Windows, macOS, Linux, Android and iOS, plus games on other platforms with recorded community interest. Major titles are prioritized; the full import is resumable across free-plan daily allowances and can be paused by an administrator.
 - Optional Steam account linking through OpenID. No playtime requirement, ownership gate, personal Top 10 ballots, or weighted ballot ranking.
 - No paid services or automatic plan upgrades. Hosting and authentication target free quotas.
 

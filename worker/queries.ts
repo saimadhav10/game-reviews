@@ -69,7 +69,7 @@ export async function rankedGames(c: Context<AppEnv>, limit = 50) {
   const minimum = await minimumRatings(c);
   const result = await c.env.DB.prepare(
     `SELECT ${gameColumns} FROM games g
-    WHERE (SELECT COUNT(*) FROM ratings WHERE game_id=g.id)>=?
+    JOIN (SELECT game_id FROM ratings GROUP BY game_id HAVING COUNT(*)>=?) eligible ON eligible.game_id=g.id
     ORDER BY rating DESC,rating_count DESC,g.title COLLATE NOCASE ASC LIMIT ?`,
   )
     .bind(minimum, limit)

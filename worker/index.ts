@@ -24,6 +24,8 @@ import {
 } from "./queries";
 import type { AppEnv } from "./types";
 import { integrations } from "./integrations";
+import { catalogFacets } from "./catalog-cache";
+import { runCatalogSync } from "./catalog-sync";
 
 export const app = new Hono<AppEnv>();
 app.use(
@@ -110,7 +112,7 @@ app.get("/api/home", async (c) => {
       `SELECT ${gameColumns} FROM games g ORDER BY g.created_at DESC,g.title LIMIT 4`,
     ).all(),
     c.env.DB.prepare(
-      `SELECT (SELECT COUNT(*) FROM games) AS games,(SELECT COUNT(*) FROM ratings) AS ratings,
+      `SELECT (SELECT CAST(value AS INTEGER) FROM settings WHERE key='catalog_total') AS games,(SELECT COUNT(*) FROM ratings) AS ratings,
       (SELECT COUNT(*) FROM reviews WHERE published_at IS NOT NULL) AS reviews`,
     ).first(),
   ]);
@@ -132,7 +134,7 @@ app.get("/api/games", async (c) => {
   const year = c.req.query("year") ?? "";
   const page = Math.max(
     1,
-    Math.min(10000, Number.parseInt(c.req.query("page") ?? "1") || 1),
+    Math.min(1000000, Number.parseInt(c.req.query("page") ?? "1") || 1),
   );
   const sorts: Record<string, string> = {
     title: "g.title COLLATE NOCASE",
@@ -145,8 +147,15 @@ app.get("/api/games", async (c) => {
   const where = ["1=1"];
   const args: (string | number)[] = [];
   if (query) {
-    where.push("g.title LIKE ? ESCAPE '\\'");
-    args.push(`%${query.replace(/[\\%_]/g, "\\$&")}%`);
+    if ([...query].length >= 3) {
+      where.push(
+        "g.rowid IN (SELECT rowid FROM games_search WHERE games_search MATCH ?)",
+      );
+      args.push(`"${query.replace(/"/g, '""')}"`);
+    } else {
+      where.push("instr(lower(g.title),lower(?))>0");
+      args.push(query);
+    }
   }
   if (platform) {
     where.push("EXISTS(SELECT 1 FROM json_each(g.platforms) WHERE value=?)");
@@ -160,35 +169,29 @@ app.get("/api/games", async (c) => {
     where.push("g.release_date LIKE ?");
     args.push(`${year}%`);
   }
-  const [rows, count, platforms, genres, years] = await Promise.all([
+  const [rows, count, facets] = await Promise.all([
     c.env.DB.prepare(
       `SELECT ${gameColumns} FROM games g WHERE ${where.join(" AND ")} ORDER BY ${sort} LIMIT 12 OFFSET ?`,
     )
       .bind(...args, (page - 1) * 12)
       .all(),
-    c.env.DB.prepare(
-      `SELECT COUNT(*) AS count FROM games g WHERE ${where.join(" AND ")}`,
-    )
-      .bind(...args)
-      .first<{ count: number }>(),
-    c.env.DB.prepare(
-      "SELECT DISTINCT value FROM games,json_each(games.platforms) ORDER BY value",
-    ).all<{ value: string }>(),
-    c.env.DB.prepare(
-      "SELECT DISTINCT value FROM games,json_each(games.genres) ORDER BY value",
-    ).all<{ value: string }>(),
-    c.env.DB.prepare(
-      "SELECT DISTINCT substr(release_date,1,4) AS year FROM games WHERE length(release_date)>=4 ORDER BY year DESC",
-    ).all<{ year: string }>(),
+    args.length
+      ? c.env.DB.prepare(
+          `SELECT COUNT(*) AS count FROM games g WHERE ${where.join(" AND ")}`,
+        )
+          .bind(...args)
+          .first<{ count: number }>()
+      : c.env.DB.prepare(
+          "SELECT CAST(value AS INTEGER) AS count FROM settings WHERE key='catalog_total'",
+        ).first<{ count: number }>(),
+    catalogFacets(c.env),
   ]);
   return c.json({
     games: rows.results.map(parseGame),
     total: count?.count ?? 0,
     page,
     pages: Math.ceil((count?.count ?? 0) / 12),
-    platforms: platforms.results.map((x) => x.value),
-    genres: genres.results.map((x) => x.value),
-    years: years.results.map((x) => x.year),
+    ...facets,
   });
 });
 
@@ -844,4 +847,13 @@ app.post("/api/admin/games", async (c) => {
 app.route("/api", integrations);
 app.all("/api/*", (c) => c.json({ error: "Endpoint not found." }, 404));
 app.get("*", (c) => c.env.ASSETS.fetch(c.req.raw));
-export default app;
+export default {
+  fetch: app.fetch,
+  async scheduled(
+    _event: ScheduledController,
+    env: AppEnv["Bindings"],
+    ctx: ExecutionContext,
+  ) {
+    ctx.waitUntil(runCatalogSync(env));
+  },
+};
