@@ -26,6 +26,12 @@ import type { AppEnv } from "./types";
 import { integrations } from "./integrations";
 import { catalogFacets } from "./catalog-cache";
 import { runCatalogSync } from "./catalog-sync";
+import {
+  platformAliases,
+  genreAliases,
+  normalizePlatform,
+  normalizeGenre,
+} from "./igdb";
 
 export const app = new Hono<AppEnv>();
 app.use(
@@ -158,12 +164,18 @@ app.get("/api/games", async (c) => {
     }
   }
   if (platform) {
-    where.push("EXISTS(SELECT 1 FROM json_each(g.platforms) WHERE value=?)");
-    args.push(platform);
+    const names = platformAliases(platform);
+    where.push(
+      `EXISTS(SELECT 1 FROM json_each(g.platforms) WHERE value IN (${names.map(() => "?").join(",")}))`,
+    );
+    args.push(...names);
   }
   if (genre) {
-    where.push("EXISTS(SELECT 1 FROM json_each(g.genres) WHERE value=?)");
-    args.push(genre);
+    const names = genreAliases(genre);
+    where.push(
+      `EXISTS(SELECT 1 FROM json_each(g.genres) WHERE value IN (${names.map(() => "?").join(",")}))`,
+    );
+    args.push(...names);
   }
   if (/^\d{4}$/.test(year)) {
     where.push("g.release_date LIKE ?");
@@ -192,6 +204,8 @@ app.get("/api/games", async (c) => {
     page,
     pages: Math.ceil((count?.count ?? 0) / 12),
     ...facets,
+    platforms: [...new Set(facets.platforms.map(normalizePlatform))].sort(),
+    genres: [...new Set(facets.genres.map(normalizeGenre))].sort(),
   });
 });
 

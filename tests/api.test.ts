@@ -486,6 +486,28 @@ describe("large catalog import", () => {
     expect((await request("/games")).body.total).toBe(3);
     expect((await request("/games")).body.platforms).not.toContain("iOS");
   });
+  it("keeps existing platform and genre filters compatible with provider labels", async () => {
+    await saveCatalogGames(env, [
+      {
+        ...mainGame(132),
+        platforms: [{ name: "PlayStation 3" }],
+        genres: [{ name: "Role-playing (RPG)" }],
+      },
+    ]);
+    const catalog = (await request("/games?platform=PS3&genre=RPG")).body;
+    expect(catalog.total).toBe(1);
+    expect(catalog.games[0].platforms).toEqual(["PS3"]);
+    expect(catalog.genres).toContain("RPG");
+    expect(catalog.genres).not.toContain("Role-playing (RPG)");
+    expect(catalog.platforms).not.toContain("PlayStation 3");
+    expect(
+      (
+        await request(
+          "/games?platform=PlayStation%203&genre=Role-playing%20(RPG)",
+        )
+      ).body.total,
+    ).toBe(1);
+  });
 });
 
 describe("ratings and community rankings", () => {

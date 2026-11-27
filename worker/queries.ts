@@ -1,6 +1,7 @@
 import type { Context } from "hono";
 import type { AppEnv } from "./types";
 import { authenticate } from "./auth";
+import { normalizePlatform, normalizeGenre } from "./igdb";
 
 export async function attachMyVotes(
   c: Context<AppEnv>,
@@ -55,8 +56,8 @@ export function parseGame(row: Record<string, unknown>) {
   return {
     ...row,
     id: String(row.id),
-    platforms: JSON.parse(String(row.platforms)),
-    genres: JSON.parse(String(row.genres)),
+    platforms: JSON.parse(String(row.platforms)).map(normalizePlatform),
+    genres: JSON.parse(String(row.genres)).map(normalizeGenre),
   };
 }
 export async function minimumRatings(c: Context<AppEnv>): Promise<number> {

@@ -65,6 +65,8 @@ export function normalizePlatform(value: string) {
     "PC (Microsoft Windows)": "PC",
     "PlayStation 5": "PS5",
     "PlayStation 4": "PS4",
+    "PlayStation 3": "PS3",
+    "PlayStation 2": "PS2",
     "Xbox Series X|S": "Xbox Series",
     "Xbox One": "Xbox One",
     "Nintendo Switch": "Switch",
@@ -75,4 +77,43 @@ export function normalizePlatform(value: string) {
     iOS: "iOS",
   };
   return aliases[value] ?? value;
+}
+
+const genreNames: Record<string, string> = {
+  "Role-playing (RPG)": "RPG",
+  Platform: "Platformer",
+  Simulator: "Simulation",
+};
+export function normalizeGenre(value: string) {
+  return genreNames[value] ?? value;
+}
+export function genreAliases(value: string) {
+  const canonical = normalizeGenre(value);
+  return [
+    ...new Set([
+      canonical,
+      ...Object.keys(genreNames).filter(
+        (key) => normalizeGenre(key) === canonical,
+      ),
+    ]),
+  ];
+}
+export function platformAliases(value: string) {
+  const canonical = normalizePlatform(value);
+  const providerNames = [
+    "PC (Microsoft Windows)",
+    "PlayStation 5",
+    "PlayStation 4",
+    "PlayStation 3",
+    "PlayStation 2",
+    "Xbox Series X|S",
+    "Nintendo Switch",
+    "Nintendo Switch 2",
+  ];
+  return [
+    ...new Set([
+      canonical,
+      ...providerNames.filter((name) => normalizePlatform(name) === canonical),
+    ]),
+  ];
 }
