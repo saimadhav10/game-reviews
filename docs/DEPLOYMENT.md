@@ -7,6 +7,7 @@
 - Cloudflare Worker: `gamereviews`; account subdomain: `saimadhav`.
 - D1 database: `gamereviews`, ID `fd70728c-244b-4309-a590-66f764198e36`.
 - Firebase project: `gamereviews-saimadhav10`, active with email/password and Google sign-in enabled. No billing account is linked.
+- IGDB: Twitch credentials are configured as Worker secrets, and live admin search was verified on 2026-11-27. The verified owner account has administrator access.
 
 Live account services are connected. Initial console onboarding must be completed by the project owner when creating a new Firebase project; the remaining configuration can then be performed with the setup helper. Reuse the established project and database.
 

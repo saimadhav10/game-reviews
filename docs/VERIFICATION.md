@@ -1,6 +1,6 @@
 # Verification
 
-Verified on 2026-10-30.
+Initial checks: 2026-10-30. Subsequent live checks are dated below.
 
 ## Completed
 
@@ -26,9 +26,9 @@ Authentication and project/session boundaries; guest/admin permissions; verified
 
 ## Not yet verified
 
-- Browser visual inspection and interactive browser checks: the session's browser host and native computer-use pipe are unavailable. No visual screenshot verification is claimed.
-- Actual production email delivery, real Google sign-in, and a full live moderation journey still require user-driven browser checks. The provider configuration and public authentication endpoint have been verified.
-- Live IGDB import: requires the owner's Twitch application credentials.
+- Full visual and responsive browser QA remain outstanding. The admin catalog was checked interactively on 2026-11-27; no comprehensive visual screenshot verification is claimed.
+- Actual production email delivery, verification/reset flows, and a full live moderation journey still require browser checks. Owner sign-in and admin catalog access are verified.
+- Publishing a game through live IGDB import remains to be checked. Provider authentication and live searches are verified with the configured Twitch credentials.
 - A real Steam login round trip: initiation and callback rejection are tested, but a user has not completed Steam sign-in in this session.
 
 The privacy and terms pages are clearly identified drafts requiring owner-specific information. The Firebase emulator simulates authentication during local development; it is blocked on public hosts.
@@ -40,3 +40,10 @@ The privacy and terms pages are clearly identified drafts requiring owner-specif
 - Firebase Authentication authorizes the new hostname and no longer authorizes the old website hostname. Its managed email action handler remains unchanged.
 - README links, the deployment guide, and the Firebase setup helper now use the new website address. The D1 database and Firebase project IDs are unchanged.
 - A complete real Google sign-in and email action flow on the new origin still requires browser verification. Browser sessions and theme preferences are stored per origin, so visitors may need to sign in and select a theme again.
+
+## IGDB connection and owner access — 2026-11-27
+
+- The live Worker has the expected `IGDB_CLIENT_ID` and `IGDB_CLIENT_SECRET` secret bindings, and its public configuration reports catalog imports enabled. No credential values are included in source control or these notes.
+- The administrator setup helper initialized `ADMIN_UIDS` for the existing verified Firebase owner account. The owner completed sign-in, and the protected admin catalog became available in the browser.
+- A search for `Minecraft` in **Admin → Game catalog → Import from IGDB** returned ten live provider results with platform and release information and import controls. This exercised Twitch token acquisition and IGDB requests through the deployed API.
+- The search did not import a game or change community ratings. Publication through the import control and any larger catalog expansion remain separate work.
