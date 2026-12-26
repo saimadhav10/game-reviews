@@ -225,10 +225,15 @@ export async function saveCatalogGames(env: Env, games: any[]) {
       addedGames: [] as any[],
     };
   const placeholders = games.map(() => "?").join(",");
+  // Separate the indexed lookups so SQLite does not scan the entire catalog.
   const existing = (
     await env.DB.prepare(
-      `SELECT id,igdb_id,title,release_date,steam_app_id FROM games
-    WHERE igdb_id IN (${placeholders}) OR title COLLATE NOCASE IN (${placeholders})`,
+      `SELECT rowid,id,igdb_id,title,release_date,steam_app_id FROM games
+      WHERE igdb_id IN (${placeholders})
+      UNION
+      SELECT rowid,id,igdb_id,title,release_date,steam_app_id FROM games
+      WHERE title COLLATE NOCASE IN (${placeholders})
+      ORDER BY rowid`,
     )
       .bind(...games.map((g) => g.id), ...games.map((g) => g.name))
       .all<{

@@ -401,13 +401,37 @@ describe("large catalog import", () => {
       ),
     ).toBe(true);
   });
+  it("keeps duplicate lookup reads proportional to a batch in a large catalog", async () => {
+    await env.DB.prepare(
+      `WITH RECURSIVE fixture(n) AS (
+        VALUES(1) UNION ALL SELECT n+1 FROM fixture WHERE n<5_000
+      )
+      INSERT INTO games(id,title,description,igdb_id,created_at)
+        SELECT 'provider-'||n,'Provider Game '||n,'Fixture',n,0 FROM fixture`,
+    ).run();
+    const games = Array.from({ length: 50 }, (_, i) => mainGame(i + 1));
+    const prepare = vi.fn((sql: string) => env.DB.prepare(sql));
+    const DB: D1Database = {
+      prepare,
+      batch: env.DB.batch.bind(env.DB),
+      exec: env.DB.exec.bind(env.DB),
+      withSession: env.DB.withSession.bind(env.DB),
+      dump: env.DB.dump.bind(env.DB),
+    };
+    expect((await saveCatalogGames({ ...env, DB }, games)).added).toBe(0);
+    const [{ value: lookup }] = prepare.mock.results;
+    const { meta } = await lookup
+      .bind(...games.map((game) => game.id), ...games.map((game) => game.name))
+      .all();
+    expect(meta.rows_read).toBeLessThan(500);
+  });
   it("links matching starter games without changing IDs, reviews, scores or edited metadata", async () => {
     await env.DB.prepare(
       "UPDATE games SET release_date='2020-01-01' WHERE id='alpha'",
     ).run();
     await request("/games/alpha/rating", alice, "PUT", { score: 8.7 });
     const reviewId = await review(alice, "alpha");
-    const saved = await saveCatalogGames(env, [mainGame(125, "Alpha")]);
+    const saved = await saveCatalogGames(env, [mainGame(125, "aLPHA")]);
     expect(saved.linked).toBe(1);
     expect(saved.added).toBe(0);
     expect((await request("/games/alpha")).body.game.rating).toBe(8.7);
