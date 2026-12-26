@@ -6,7 +6,7 @@ import type { Env } from "./types";
 
 const KEY = "catalog_sync";
 const BATCH = 50;
-const DAILY_WRITES = 60000;
+const DAILY_WRITES = 25_000;
 // Main games only; PC = Windows, Linux, Mac; mobile = Android and iOS.
 // Other platforms qualify through existing provider community interest.
 export const CATALOG_SCOPE =
@@ -119,10 +119,12 @@ export async function runCatalogSync(env: Env) {
   const now = Date.now();
   const claimed = await env.DB.prepare(
     `UPDATE settings SET value=json_set(value,'$.leaseUntil',?)
-    WHERE key=? AND COALESCE(json_extract(value,'$.leaseUntil'),0)<=? AND json_extract(value,'$.status')!='complete'
+    WHERE key=? AND COALESCE(json_extract(value,'$.leaseUntil'),0)<=?
+      AND json_extract(value,'$.status')!='complete'
+      AND COALESCE(json_extract(value,'$.nextRunAt'),0)<=?
     RETURNING value`,
   )
-    .bind(now + 120000, KEY, now)
+    .bind(now + 120000, KEY, now, now)
     .first<{ value: string }>();
   if (!claimed) return catalogSyncStatus(env);
   const state: SyncState = JSON.parse(claimed.value);
@@ -131,13 +133,13 @@ export async function runCatalogSync(env: Env) {
       state.day = day();
       state.writesToday = 0;
     }
-    if (state.writesToday >= DAILY_WRITES - 2500) {
+    if (state.writesToday >= DAILY_WRITES - 2_500) {
       state.status = "waiting-for-daily-allowance";
       state.nextRunAt = Date.parse(state.day + "T00:00:00Z") + 86400000;
     } else if (state.databaseBytes >= 400000000) {
       state.status = "storage-limit";
       await enable(env, false);
-    } else if (state.nextRunAt <= now) {
+    } else {
       const query =
         state.phase === "major"
           ? `where ${CATALOG_SCOPE} & total_rating_count>0 & id<=${state.ceiling}; sort total_rating_count desc; limit ${BATCH}; offset ${state.majorOffset};`

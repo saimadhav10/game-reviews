@@ -460,21 +460,29 @@ describe("large catalog import", () => {
     expect(result.catalogTotal).toBe(3);
   });
   it("pauses at its daily write reserve, resumes the next UTC day, and honors manual pause", async () => {
+    const midnight = Date.parse(
+      new Date().toISOString().slice(0, 10) + "T00:00:00Z",
+    );
+    const clock = vi.spyOn(Date, "now").mockReturnValue(midnight + 3600000);
     mockCatalogProvider([mainGame(128)]);
     await startCatalogSync(env);
     const raw = await env.DB.prepare(
       "SELECT value FROM settings WHERE key='catalog_sync'",
     ).first<{ value: string }>();
     const state = JSON.parse(raw!.value);
-    state.writesToday = 59000;
+    state.writesToday = 22_500;
     await env.DB.prepare("UPDATE settings SET value=? WHERE key='catalog_sync'")
       .bind(JSON.stringify(state))
       .run();
-    expect((await runCatalogSync(env)).status).toBe(
-      "waiting-for-daily-allowance",
-    );
-    const nextDay = Date.now() + 86400000;
-    vi.spyOn(Date, "now").mockReturnValue(nextDay);
+    const waiting = await runCatalogSync(env);
+    expect(waiting).toMatchObject({
+      dailyWriteBudget: 25_000,
+      status: "waiting-for-daily-allowance",
+      nextRunAt: midnight + 86400000,
+    });
+    clock.mockReturnValue(midnight + 86400000 - 1);
+    expect(await runCatalogSync(env)).toEqual(waiting);
+    clock.mockReturnValue(midnight + 86400000);
     expect((await runCatalogSync(env)).added).toBe(1);
     await pauseCatalogSync(env);
     expect((await runCatalogSync(env)).status).toBe("paused");
